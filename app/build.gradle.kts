@@ -19,6 +19,7 @@ android {
         create("release") {
             val storePath = providers.environmentVariable("MYR_STORE_FILE").orNull
             if (!storePath.isNullOrBlank()) storeFile = file(storePath)
+            storeType = "PKCS12"
             storePassword = providers.environmentVariable("MYR_STORE_PASSWORD").orNull
             keyAlias = providers.environmentVariable("MYR_KEY_ALIAS").orNull
             keyPassword = providers.environmentVariable("MYR_KEY_PASSWORD").orNull
