@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val ciVersionCode = providers.environmentVariable("MYR_VERSION_CODE").orNull?.toIntOrNull() ?: 1
+val ciVersionName = providers.environmentVariable("MYR_VERSION_NAME").orNull ?: "0.1.0"
 android {
     namespace = "app.myr.reader"
     compileSdk = 35
@@ -10,8 +12,8 @@ android {
         applicationId = "app.myr.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = ciVersionCode
+        versionName = ciVersionName
     }
     buildFeatures { compose = true }
     compileOptions {
