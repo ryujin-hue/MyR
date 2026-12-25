@@ -63,10 +63,9 @@ class ExtensionRuntime(
         val target = base.resolve(path)
         require(target.scheme == "https" && target.host == base.host && target.userInfo == null)
         val query = request.optJSONObject("query")
-        val queryString = if (query == null) "" else (0 until query.length()).joinToString("&") { i ->
-            val key = query.names().getString(i)
-            "${encode(key)}=${encode(query.getString(key))}"
-        }.let { if (it.isEmpty()) "" else "?$it" }
+        val queryString = if (query == null) "" else query.keys().asSequence()
+            .joinToString("&") { key -> "${encode(key)}=${encode(query.getString(key))}" }
+            .let { if (it.isEmpty()) "" else "?$it" }
         return readHttps(target.toString() + queryString, setOf(base.host))
     }
 
