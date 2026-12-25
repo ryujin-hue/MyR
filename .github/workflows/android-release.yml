@@ -1,0 +1,39 @@
+name: Android Release
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Decode signing keystore
+        env:
+          MYR_KEYSTORE_BASE64: ${{ secrets.MYR_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$MYR_KEYSTORE_BASE64" || (echo "Missing MYR_KEYSTORE_BASE64 secret" && exit 1)
+          echo "$MYR_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/myr-release.jks"
+      - name: Build signed release APK
+        env:
+          MYR_VERSION_CODE: ${{ github.run_number }}
+          MYR_VERSION_NAME: ${{ github.ref_name }}
+          MYR_STORE_FILE: ${{ runner.temp }}/myr-release.jks
+          MYR_STORE_PASSWORD: ${{ secrets.MYR_STORE_PASSWORD }}
+          MYR_KEY_ALIAS: ${{ secrets.MYR_KEY_ALIAS }}
+          MYR_KEY_PASSWORD: ${{ secrets.MYR_KEY_PASSWORD }}
+        run: |
+          gradle --version
+          gradle :app:assembleRelease
+          mkdir -p release
+          cp app/build/outputs/apk/release/app-release.apk "release/MyR-${MYR_VERSION_CODE}.apk"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" release/*.apk --title "MyR ${GITHUB_REF_NAME}" --generate-notes
