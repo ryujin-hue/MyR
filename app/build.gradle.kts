@@ -15,6 +15,20 @@ android {
         versionCode = ciVersionCode
         versionName = ciVersionName
     }
+    signingConfigs {
+        create("release") {
+            val storePath = providers.environmentVariable("MYR_STORE_FILE").orNull
+            if (!storePath.isNullOrBlank()) storeFile = file(storePath)
+            storePassword = providers.environmentVariable("MYR_STORE_PASSWORD").orNull
+            keyAlias = providers.environmentVariable("MYR_KEY_ALIAS").orNull
+            keyPassword = providers.environmentVariable("MYR_KEY_PASSWORD").orNull
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
