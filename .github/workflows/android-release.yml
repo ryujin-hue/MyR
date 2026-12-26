@@ -20,17 +20,17 @@ jobs:
         run: |
           test -n "$MYR_KEYSTORE_BASE64" || (echo "Missing MYR_KEYSTORE_BASE64 secret" && exit 1)
           echo "$MYR_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/myr-release.p12"
-      - uses: gradle/gradle-build-action@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build signed release
         env:
           MYR_VERSION_CODE: ${{ github.run_number }}
           MYR_VERSION_NAME: ${{ github.ref_name }}
+          MYR_EXTENSION_PUBLIC_KEY: ${{ vars.MYR_EXTENSION_PUBLIC_KEY }}
           MYR_STORE_FILE: ${{ runner.temp }}/myr-release.p12
           MYR_STORE_PASSWORD: ${{ secrets.MYR_STORE_PASSWORD }}
           MYR_KEY_ALIAS: ${{ secrets.MYR_KEY_ALIAS }}
           MYR_KEY_PASSWORD: ${{ secrets.MYR_KEY_PASSWORD }}
-        with:
-          gradle-version: 8.11.1
-          arguments: :app:assembleRelease
+        run: ./gradlew :app:assembleRelease
       - name: Stage APK
         env:
           MYR_VERSION_CODE: ${{ github.run_number }}

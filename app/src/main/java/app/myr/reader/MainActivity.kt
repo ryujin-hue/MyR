@@ -5,118 +5,116 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.Cursor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageInfoCompat
+import app.myr.reader.ui.AppController
+import app.myr.reader.ui.MyRApp
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
     private val executor = Executors.newSingleThreadExecutor()
+    private lateinit var controller: AppController
+    @Volatile
     private var pendingDownloadId: Long = -1L
+
     private val downloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -2L) != pendingDownloadId) return
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -2L)
+            if (id == -1L || id != pendingDownloadId) return
+            pendingDownloadId = -1L
             val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-            val apkUri = manager.getUriForDownloadedFile(pendingDownloadId) ?: return
+            val status = downloadStatus(manager, id)
+            if (status != DownloadManager.STATUS_SUCCESSFUL) {
+                controller.updateStatus = "Update download failed. Try again."
+                return
+            }
+            val apkUri = manager.getUriForDownloadedFile(id)
+            if (apkUri == null) {
+                controller.updateStatus = "Downloaded update file is not available."
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                controller.updateStatus = "Allow MyR to install unknown apps, then check for updates again."
+                val settings = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(settings)
+                return
+            }
             val install = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(apkUri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            controller.updateStatus = "Android is asking you to approve the installation."
             startActivity(install)
+        }
+    }
+
+    private fun downloadStatus(manager: DownloadManager, id: Long): Int {
+        val cursor: Cursor = manager.query(DownloadManager.Query().setFilterById(id))
+        cursor.use {
+            if (!it.moveToFirst()) return DownloadManager.STATUS_FAILED
+            val index = it.getColumnIndex(DownloadManager.COLUMN_STATUS)
+            return if (index >= 0) it.getInt(index) else DownloadManager.STATUS_FAILED
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        registerReceiver(downloadReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), RECEIVER_NOT_EXPORTED)
+        controller = AppController(applicationContext)
+        ContextCompat.registerReceiver(
+            this,
+            downloadReceiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         setContent {
-            MyRApp(
-                onDiscover = { callback ->
-                    executor.execute {
-                        val result = runCatching { ExtensionRuntime().discover() }
-                        runOnUiThread { callback(result.fold({ items ->
-                            if (items.isEmpty()) "Katalog berjaya dibaca. Belum ada extension diterbitkan."
-                            else "Ditemui ${items.size} extension: " + items.joinToString { "${it.name} v${it.version}" }
-                        }, { "Gagal membaca katalog: ${it.message}" })) }
+            MyRApp(controller = controller, onCheckUpdate = { startUpdateCheck() })
+        }
+    }
+
+    private fun startUpdateCheck() {
+        if (controller.updateBusy) return
+        controller.updateBusy = true
+        controller.updateStatus = "Checking GitHub Releases..."
+        executor.execute {
+            val result = runCatching {
+                val manager = ApkUpdateManager(applicationContext)
+                val versionCode = PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))
+                manager.findUpdate(versionCode)
+            }
+            runOnUiThread {
+                controller.updateBusy = false
+                result.onSuccess { update ->
+                    if (update == null) {
+                        controller.updateStatus = "MyR is up to date."
+                    } else {
+                        runCatching { ApkUpdateManager(applicationContext).download(update) }
+                            .onSuccess { id ->
+                                pendingDownloadId = id
+                                controller.updateStatus =
+                                    "Downloading ${update.versionName}. Android will ask you to approve installation."
+                            }
+                            .onFailure { controller.updateStatus = "Update download failed: ${it.message}" }
                     }
-                },
-                onUpdate = { callback ->
-                    executor.execute {
-                        val result = runCatching {
-                            ApkUpdateManager(this).findUpdate(packageManager.getPackageInfo(packageName, 0).longVersionCode)
-                        }
-                        runOnUiThread {
-                            result.onSuccess { update ->
-                                if (update == null) callback("MyR sudah versi terkini.")
-                                else {
-                                    pendingDownloadId = ApkUpdateManager(this).download(update)
-                                    callback("Kemas kini ${update.versionName} sedang dimuat turun. Android akan meminta pengesahan pemasangan.")
-                                }
-                            }.onFailure { callback("Semakan kemas kini gagal: ${it.message}") }
-                        }
-                    }
+                }.onFailure {
+                    controller.updateStatus = "Update check failed: ${it.message ?: it.javaClass.simpleName}"
                 }
-            )
+            }
         }
     }
 
     override fun onDestroy() {
-        unregisterReceiver(downloadReceiver)
+        runCatching { unregisterReceiver(downloadReceiver) }
         executor.shutdown()
         super.onDestroy()
-    }
-}
-
-@Composable
-private fun MyRApp(onDiscover: ((String) -> Unit) -> Unit, onUpdate: ((String) -> Unit) -> Unit) {
-    val tabs = listOf("Home", "Explore", "Library", "Extensions", "Settings")
-    var selected by remember { mutableIntStateOf(0) }
-    var status by remember { mutableStateOf("MyR foundation · ready") }
-    MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Scaffold(bottomBar = {
-                NavigationBar {
-                    tabs.forEachIndexed { index, label ->
-                        NavigationBarItem(selected = selected == index, onClick = { selected = index },
-                            icon = {}, label = { Text(label) })
-                    }
-                }
-            }) { padding ->
-                Column(modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("MyR", style = MaterialTheme.typography.headlineMedium)
-                    Text(listOf("Your reading space", "Explore available sources", "Your library",
-                        "Manage native extensions", "Application settings")[selected],
-                        style = MaterialTheme.typography.titleMedium)
-                    if (selected == 3) Button(onClick = { status = "Membaca katalog..."; onDiscover { status = it } }) {
-                        Text("Refresh extensions")
-                    }
-                    if (selected == 4) Button(onClick = { status = "Menyemak GitHub Releases..."; onUpdate { status = it } }) {
-                        Text("Check for updates")
-                    }
-                    Text(status)
-                }
-            }
-        }
     }
 }

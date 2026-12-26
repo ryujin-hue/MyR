@@ -21,9 +21,13 @@ Push a tag in the form `vX.Y.Z`, for example `v0.1.1`. The Android Release workf
 
 Do not delete/recreate release workflow history or reset its run counter. Android requires each update's versionCode to be higher than the installed versionCode.
 
+The signed release build also passes the optional repository variable `MYR_EXTENSION_PUBLIC_KEY` (base64 Ed25519 public key for the extension catalog) into the app. It is public data, not a secret. If it is unset, the release still builds but extension installation is disabled.
+
 ## In-app update behavior
 
-Settings -> Check for updates reads the latest public GitHub Release, finds a `MyR-N.apk` asset with a higher version code, and downloads it. Android's package installer handles the final install and displays its normal confirmation UI. The installer will reject an APK whose application ID or signing certificate is incompatible with the installed app.
+Settings -> Check for updates reads the latest public GitHub Release, finds a `MyR-N.apk` asset with a higher version code, and downloads it. Only assets on `https://github.com/ryujin-hue/MyR/releases/download/...` are accepted. Android's package installer handles the final install and displays its normal confirmation UI. The installer will reject an APK whose application ID or signing certificate is incompatible with the installed app.
+
+Download completion is checked before installation starts. If MyR is not allowed to install unknown apps, the app opens the Android setting for that permission and asks the user to retry.
 
 The app cannot silently install APKs. The user must approve installation and may need to allow MyR to request package installation in Android settings.
 
